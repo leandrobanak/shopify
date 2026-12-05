@@ -11,6 +11,9 @@ canvas{position:fixed;inset:0;width:100%;height:100%}
 #spacer{flex:1;min-height:30vh}
 #log{width:min(760px,100%);max-height:30vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px;font-size:15px;line-height:1.4;pointer-events:auto;scrollbar-width:thin}
 .me{color:#8aa3b5;align-self:flex-end;text-align:right}.ai{color:#fff;border-left:2px solid var(--c);padding-left:8px}.err{color:#ff7a7a}
+#apr{display:none;flex-direction:column;align-items:center;gap:10px;width:min(760px,100%);padding:14px;border:2px solid var(--c);border-radius:10px;background:rgba(40,0,10,.75);box-shadow:0 0 22px var(--c);pointer-events:auto;text-align:center}
+#aprText{font-size:15px;color:#fff;word-break:break-word}
+#apr button{padding:12px 34px;font-weight:700}
 #bar{width:min(760px,100%);display:flex;gap:8px;pointer-events:auto}
 input{flex:1;background:rgba(2,11,20,.8);border:1px solid #2a4a60;color:#fff;padding:12px;font:inherit;border-radius:6px;font-size:16px}
 button{background:transparent;border:1px solid var(--c);color:var(--c);padding:12px 18px;font:inherit;letter-spacing:.15em;cursor:pointer;border-radius:6px;transition:.25s}
@@ -19,6 +22,7 @@ button{background:transparent;border:1px solid var(--c);color:var(--c);padding:1
 <canvas id="c"></canvas>
 <div id="ui">
   <div id="badge">OFFLINE</div><div id="hint"></div>
+  <div id="apr"><div id="aprText"></div><div style="display:flex;gap:12px"><button id="yes">YES</button><button id="no">NO</button></div></div>
   <div id="spacer"></div>
   <div id="log" aria-live="polite"></div>
   <div id="bar"><input id="txt" placeholder="Type to Jarvis…" autocomplete="off" enterkeyhint="send"><button id="send">SEND</button><button id="go">INITIALISE</button></div>
@@ -38,7 +42,8 @@ const STATES={
   tap:      {label:'READY',    color:'#2fa8ff',hint:'Tap TALK to speak'},
   listening:{label:'LISTENING',color:'#2cff8a',hint:'I’m listening to you'},
   thinking: {label:'THINKING', color:'#ffb52e',hint:'Working on it…'},
-  speaking: {label:'SPEAKING', color:'#d56bff',hint:'Jarvis is speaking'}
+  speaking: {label:'SPEAKING', color:'#d56bff',hint:'Jarvis is speaking'},
+  confirm:  {label:'CONFIRM?', color:'#ff4d6d',hint:'Say yes or no, or tap'}
 }
 let state='offline',awake=false,sleepTimer=null,rec=null,beat=0
 function set(s){state=s;const d=STATES[s];$('badge').textContent=d.label;$('hint').textContent=d.hint;document.documentElement.style.setProperty('--c',d.color)}
@@ -50,19 +55,47 @@ function speak(t){
     speechSynthesis.cancel()
     const u=new SpeechSynthesisUtterance(t);u.rate=1.05
     u.onboundary=()=>{beat=1}          // each spoken word makes the hologram pulse
-    u.onend=u.onerror=r;set('speaking');speechSynthesis.speak(u)
+    u.onend=u.onerror=()=>{lastSpeakEnd=Date.now();r()};set('speaking');speechSynthesis.speak(u)
   })
 }
-async function ask(text){
-  log('me',text);set('thinking')
+let busy=false,pend=null,pollT=null,lastSpeakEnd=0
+async function poll(){
   try{
-    const r=await fetch('/ask',{method:'POST',headers:{'content-type':'application/json','x-jarvis-token':token},body:JSON.stringify({sid,text})})
+    const r=await fetch('/pending',{headers:{'x-jarvis-token':token}});const p=(await r.json()).pending?.[0]
+    if(p&&(!pend||pend.id!==p.id)){pend=p;showApprove(p)}
+    if(!p&&pend){pend=null;hideApprove();if(busy)set('thinking')}
+  }catch{}
+}
+async function showApprove(p){
+  $('apr').style.display='flex';$('aprText').textContent=p.summary;log('ai','Needs your yes: '+p.summary)
+  if(!touch&&rec)try{rec.stop()}catch{}              // don't hear ourselves say "yes"
+  await speak('I need your approval. '+p.summary.slice(0,160)+'. Say yes to confirm.')
+  if(pend&&pend.id===p.id)set('confirm')
+}
+function hideApprove(){$('apr').style.display='none'}
+async function answer(yes){
+  const p=pend;if(!p)return;pend=null;hideApprove();set('thinking');log('me',yes?'Yes':'No')
+  try{await fetch('/approve',{method:'POST',headers:{'content-type':'application/json','x-jarvis-token':token},body:JSON.stringify({id:p.id,yes})})}catch(e){log('err',e.message)}
+}
+$('yes').onclick=()=>answer(true);$('no').onclick=()=>answer(false)
+function spokenAnswer(t){
+  if(t.length>30)return
+  if(/^(yes|yeah|yep|yup|confirm|confirmed|do it|go ahead|approve|approved|ok|okay)\b/i.test(t))answer(true)
+  else if(/^(no|nope|cancel|stop|decline|don't|do not)\b/i.test(t))answer(false)
+}
+async function ask(text){
+  if(busy){log('err','Still working on the last request.');return}
+  busy=true;log('me',text);set('thinking');pollT=setInterval(poll,700)
+  try{
+    const r=await fetch('/ask',{method:'POST',headers:{'content-type':'application/json','x-jarvis-token':token},body:JSON.stringify({text})})
     const d=await r.json()
-    if(!d.reply){log('err',d.error||'No reply');return armSleep()}
+    clearInterval(pollT);pend=null;hideApprove()
+    if(!d.reply){log('err',d.error||'No reply');busy=false;return armSleep()}
     log('ai',d.reply)
     if(!touch&&rec)try{rec.stop()}catch{}   // don't hear ourselves
     await speak(d.reply)
   }catch(e){log('err',e.message)}
+  clearInterval(pollT);busy=false
   armSleep()
 }
 function armSleep(){
@@ -78,6 +111,9 @@ function start(){
   rec.onstart=()=>{if(state!=='speaking'&&state!=='thinking')set(touch||awake?'listening':'standby')}
   rec.onresult=e=>{
     const text=e.results[e.results.length-1][0].transcript.trim();if(!text)return
+    if(Date.now()-lastSpeakEnd<700)return           // ignore our own voice tail
+    if(pend){spokenAnswer(text);return}              // while waiting for approval, only yes/no counts
+    if(busy)return
     if(touch){ask(text);return}
     const m=text.match(/\bjarvis\b[,.!?\s]*(.*)$/i)
     if(!awake&&!m)return            // ignore everything until the wake word
@@ -117,6 +153,7 @@ function draw(t){
   g.fillStyle=glow;g.fillRect(0,0,w,h)
 
   let spin=.25,scale=1
+  if(state==='confirm')scale=1+.05*Math.sin(ts*6)
   if(state==='thinking')spin=3
   if(state==='speaking')scale=1+.05*Math.sin(ts*9)+beat*.08
   if(state==='listening')scale=1+.02*Math.sin(ts*3)

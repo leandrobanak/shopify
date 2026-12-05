@@ -4,6 +4,14 @@
   "version": "1.0.0",
   "description": "Minimal, read-only voice assistant: browser speech + Claude. Zero dependencies.",
   "type": "module",
-  "engines": { "node": ">=20" },
-  "scripts": { "start": "node server.mjs", "test": "node --test" }
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.337"
+  }
 }
