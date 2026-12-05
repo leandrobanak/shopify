@@ -16,6 +16,9 @@ button{pointer-events:auto;background:transparent;border:1px solid #7df9ff;color
 const $=id=>document.getElementById(id)
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition
 const sid=crypto.randomUUID()
+const touch=/iPhone|iPad|Android/i.test(navigator.userAgent)||navigator.maxTouchPoints>1
+let token=''
+try{const u=new URL(location.href),t=u.searchParams.get('t');if(t){localStorage.setItem('jt',t);u.searchParams.delete('t');history.replaceState(null,'',u)}token=localStorage.getItem('jt')||''}catch{}
 let state='offline',awake=false,sleepTimer=null,rec=null,level=0
 const set=s=>{state=s;$('status').textContent=s.toUpperCase()}
 
@@ -29,11 +32,11 @@ function speak(t){
 async function ask(text){
   set('thinking');$('reply').textContent=''
   try{
-    const r=await fetch('/ask',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({sid,text})})
+    const r=await fetch('/ask',{method:'POST',headers:{'content-type':'application/json','x-jarvis-token':token},body:JSON.stringify({sid,text})})
     const d=await r.json()
     const out=d.reply||('Error: '+d.error)
     $('reply').textContent=out
-    rec.stop() // do not hear ourselves
+    if(!touch)rec.stop() // do not hear ourselves
     await speak(out)
   }catch(e){$('reply').textContent='Error: '+e.message}
   armSleep()
@@ -42,23 +45,25 @@ function armSleep(){clearTimeout(sleepTimer);set('awake');sleepTimer=setTimeout(
 
 function start(){
   if(!SR){$('status').textContent='USE CHROME OR EDGE';return}
-  rec=new SR();rec.continuous=true;rec.interimResults=false;rec.lang='en-US'
+  rec=new SR();rec.continuous=!touch;rec.interimResults=false;rec.lang='en-US'
   rec.onresult=e=>{
     const text=e.results[e.results.length-1][0].transcript.trim()
     if(!text)return
     $('said').textContent=text
+    if(touch){awake=true;ask(text);return} // phone: tap to talk, no wake word
     const m=text.match(/\bjarvis\b[,.!?\s]*(.*)$/i)
     if(!awake&&!m)return // ignore everything until the wake word
     awake=true
     const q=(m?m[1]:text).trim()
     if(q)ask(q);else armSleep()
   }
-  rec.onend=()=>{if(state!=='offline'&&state!=='speaking'&&state!=='thinking')try{rec.start()}catch{}; if(state==='speaking'||state==='thinking')setTimeout(()=>{try{rec.start()}catch{}},800)}
+  rec.onend=()=>{if(touch){if(state==='listening')set('tap to talk');return} if(state!=='offline'&&state!=='speaking'&&state!=='thinking')try{rec.start()}catch{}; if(state==='speaking'||state==='thinking')setTimeout(()=>{try{rec.start()}catch{}},800)}
   rec.onerror=e=>{if(e.error==='not-allowed'){set('offline');$('status').textContent='MIC BLOCKED'}}
+  if(touch){$('go').textContent='TAP TO TALK';$('go').onclick=()=>{speechSynthesis.cancel();try{rec.start();set('listening')}catch{}};set('tap to talk');speak('Online.');return}
   rec.start();set('listening for "jarvis"');$('go').style.display='none'
   speak('Online.')
 }
-$('go').onclick=start
+$('go').onclick=start;if(!SR)$('status').textContent='USE CHROME, EDGE OR SAFARI'
 
 // HUD
 const cv=$('c'),g=cv.getContext('2d')

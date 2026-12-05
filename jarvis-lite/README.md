@@ -23,3 +23,20 @@ cd jarvis-lite && npm start          # no API key needed
 Shell, file writes, browser control, camera, gestures, third-party wake-word or voice services. Add them one at a time, behind a flag, if you want them.
 
 `npm test` checks the origin guard and error handling.
+
+## Use it from your phone, other computers, anywhere (still free, still your subscription)
+Your Claude login lives in the `claude` command on one computer, so run Jarvis there (a Mac that stays awake, or any always-on machine you own) and reach it privately from your other devices with Tailscale (free for personal use). Nothing is opened to the public internet; the server still listens on 127.0.0.1 only.
+
+1. Install Tailscale on that computer and on your phone/laptop, signed in to the same account.
+2. On the computer: 
+   ```bash
+   export JARVIS_TOKEN=$(openssl rand -hex 16)      # keep this secret
+   export JARVIS_ALLOWED_HOSTS=<your-machine>.<tailnet>.ts.net
+   npm start &
+   tailscale serve --bg 8787                         # private HTTPS inside your tailnet
+   ```
+3. On your phone (Tailscale on): open `https://<your-machine>.<tailnet>.ts.net/?t=<JARVIS_TOKEN>` once. The token is remembered and removed from the address bar. Use the same link on any device.
+
+Phones use **tap to talk** (iOS and Android browsers can't keep the mic open for a wake word). Desktop Chrome/Edge keeps the "Jarvis" wake word. On iPhone use Safari itself, not "Add to Home Screen" (home-screen apps can't use speech recognition). HTTPS is required for the mic, which `tailscale serve` provides.
+
+Don't want to run anything? The Claude mobile and desktop apps already work on every device with your account, including voice. Jarvis-lite adds the wake word, the HUD and your own tool limits.

@@ -1,5 +1,6 @@
 // Local brain for jarvis-lite. Zero dependencies. Binds to 127.0.0.1 only.
 import http from 'node:http'
+import { timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
@@ -14,7 +15,14 @@ const CLAUDE = process.env.JARVIS_CLAUDE ?? 'claude'
 const PORT = Number(process.env.JARVIS_PORT ?? 8787)
 const HOST = '127.0.0.1'
 const MODEL = process.env.JARVIS_MODEL // optional, e.g. sonnet or haiku for faster replies
-const ORIGINS = new Set([`http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`])
+// Extra hostnames you reach it by (e.g. your Tailscale name), comma separated. The server still binds to
+// 127.0.0.1 only; a private tunnel (tailscale serve) forwards to it. A token is then REQUIRED.
+const EXTRA = (process.env.JARVIS_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean)
+const TOKEN = process.env.JARVIS_TOKEN ?? ''
+if (EXTRA.length && TOKEN.length < 16) { console.error('Set JARVIS_TOKEN (16+ characters) when using JARVIS_ALLOWED_HOSTS.'); process.exit(1) }
+const HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`, ...EXTRA])
+const ORIGINS = new Set([...HOSTS].flatMap((h) => [`http://${h}`, `https://${h}`]))
+const tokenOk = (t) => !TOKEN || (typeof t === 'string' && t.length === TOKEN.length && timingSafeEqual(Buffer.from(t), Buffer.from(TOKEN)))
 const SYSTEM =
   'You are JARVIS, a concise voice assistant. Replies are spoken aloud: keep them to 1-3 short sentences, no markdown, no lists. ' +
   'You can only read files in the current folder (the user workspace). Say so if asked to do anything else. ' +
@@ -66,12 +74,13 @@ const send = (res, code, body, type = 'application/json') => {
 
 http.createServer(async (req, res) => {
   const host = req.headers.host ?? ''
-  if (host !== `localhost:${PORT}` && host !== `127.0.0.1:${PORT}`) return send(res, 403, '{"error":"bad host"}') // DNS-rebinding guard
+  if (!HOSTS.has(host.toLowerCase())) return send(res, 403, '{"error":"bad host"}') // DNS-rebinding guard
   if (req.method === 'GET' && (req.url === '/' || req.url === '/index.html')) {
     return send(res, 200, await readFile(fileURLToPath(new URL('./public/index.html', import.meta.url))), 'text/html; charset=utf-8')
   }
   if (req.method === 'POST' && req.url === '/ask') {
     if (!ORIGINS.has(req.headers.origin ?? '')) return send(res, 403, '{"error":"bad origin"}')
+    if (!tokenOk(req.headers['x-jarvis-token'])) return send(res, 401, '{"error":"bad token"}')
     let raw = ''
     for await (const c of req) { raw += c; if (raw.length > 10_000) return send(res, 413, '{"error":"too large"}') }
     try {
