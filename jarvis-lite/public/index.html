@@ -8,6 +8,9 @@ canvas{position:fixed;inset:0;width:100%;height:100%}
 #ui{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;padding:16px;padding-bottom:max(16px,env(safe-area-inset-bottom));gap:10px;pointer-events:none}
 #badge{margin-top:2vh;padding:8px 22px;border:2px solid var(--c);color:var(--c);border-radius:999px;letter-spacing:.35em;font-size:14px;font-weight:700;box-shadow:0 0 18px var(--c);transition:.25s}
 #hint{color:var(--c);font-size:13px;opacity:.9;min-height:1.2em;transition:.25s}
+#opts{display:flex;gap:8px;align-items:center;pointer-events:auto;font-size:12px;color:#8aa3b5;flex-wrap:wrap;justify-content:center}
+#opts select{max-width:240px;background:rgba(2,11,20,.8);color:#cfefff;border:1px solid #2a4a60;border-radius:6px;padding:6px;font:inherit}
+#opts input[type=range]{width:90px}
 #spacer{flex:1;min-height:30vh}
 #log{width:min(760px,100%);max-height:30vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px;font-size:15px;line-height:1.4;pointer-events:auto;scrollbar-width:thin}
 .me{color:#8aa3b5;align-self:flex-end;text-align:right}.ai{color:#fff;border-left:2px solid var(--c);padding-left:8px}.err{color:#ff7a7a}
@@ -22,10 +25,11 @@ button{background:transparent;border:1px solid var(--c);color:var(--c);padding:1
 <canvas id="c"></canvas>
 <div id="ui">
   <div id="badge">OFFLINE</div><div id="hint"></div>
+  <div id="opts"><label>Voice <select id="voice"></select></label><label>Speed <input id="rate" type="range" min="0.7" max="1.5" step="0.05" value="1.05"></label></div>
   <div id="apr"><div id="aprText"></div><div style="display:flex;gap:12px"><button id="yes">YES</button><button id="no">NO</button></div></div>
   <div id="spacer"></div>
   <div id="log" aria-live="polite"></div>
-  <div id="bar"><input id="txt" placeholder="Type to Jarvis…" autocomplete="off" enterkeyhint="send"><button id="send">SEND</button><button id="go">INITIALISE</button></div>
+  <div id="bar"><input id="txt" placeholder="Type to Jarvis…" autocomplete="off" enterkeyhint="send"><button id="stop" style="display:none">STOP</button><button id="send">SEND</button><button id="go">INITIALISE</button></div>
 </div>
 <script>
 const $=id=>document.getElementById(id)
@@ -46,19 +50,38 @@ const STATES={
   confirm:  {label:'CONFIRM?', color:'#ff4d6d',hint:'Say yes or no, or tap'}
 }
 let state='offline',awake=false,sleepTimer=null,rec=null,beat=0
-function set(s){state=s;const d=STATES[s];$('badge').textContent=d.label;$('hint').textContent=d.hint;document.documentElement.style.setProperty('--c',d.color)}
+function set(s){state=s;$('stop').style.display=(s==='speaking'||s==='thinking'||s==='confirm')?'':'none';const d=STATES[s];$('badge').textContent=d.label;$('hint').textContent=d.hint;document.documentElement.style.setProperty('--c',d.color)}
 function log(cls,t){const d=document.createElement('div');d.className=cls;d.textContent=t;$('log').append(d);$('log').scrollTop=1e9}
 const idle=()=>set(touch?'tap':(awake?'listening':'standby'))
 
+let voiceName='',rate=1.05
+try{voiceName=localStorage.getItem('jv')||'';rate=Number(localStorage.getItem('jr'))||1.05}catch{}
+$('rate').value=rate
+function loadVoices(){
+  const vs=speechSynthesis.getVoices().slice().sort((a,b)=>(/^en/i.test(b.lang)-/^en/i.test(a.lang))||a.name.localeCompare(b.name))
+  const sel=$('voice');sel.textContent=''
+  for(const v of vs){const o=document.createElement('option');o.value=v.name;o.textContent=`${v.name} (${v.lang})`;sel.append(o)}
+  if(vs.some(v=>v.name===voiceName))sel.value=voiceName;else voiceName=sel.value
+}
+speechSynthesis.onvoiceschanged=loadVoices;loadVoices()
+$('voice').onchange=()=>{voiceName=$('voice').value;try{localStorage.setItem('jv',voiceName)}catch{};speechSynthesis.cancel();speak('Hello, I am Jarvis.')}
+$('rate').onchange=()=>{rate=Number($('rate').value);try{localStorage.setItem('jr',rate)}catch{}}
 function speak(t){
   return new Promise(r=>{
     speechSynthesis.cancel()
-    const u=new SpeechSynthesisUtterance(t);u.rate=1.05
+    const u=new SpeechSynthesisUtterance(t);u.rate=rate;const vo=speechSynthesis.getVoices().find(v=>v.name===voiceName);if(vo)u.voice=vo
     u.onboundary=()=>{beat=1}          // each spoken word makes the hologram pulse
     u.onend=u.onerror=()=>{lastSpeakEnd=Date.now();r()};set('speaking');speechSynthesis.speak(u)
   })
 }
 let busy=false,pend=null,pollT=null,lastSpeakEnd=0
+const STOPRE=/^(jarvis[, ]*)?(stop|quiet|enough|shut up|cancel|silence)\b/i
+function stopAll(){
+  speechSynthesis.cancel()
+  if(busy)fetch('/stop',{method:'POST',headers:{'x-jarvis-token':token}}).catch(()=>{})
+}
+$('stop').onclick=stopAll
+document.addEventListener('keydown',e=>{if(e.key==='Escape')stopAll()})
 async function poll(){
   try{
     const r=await fetch('/pending',{headers:{'x-jarvis-token':token}});const p=(await r.json()).pending?.[0]
@@ -90,9 +113,9 @@ async function ask(text){
     const r=await fetch('/ask',{method:'POST',headers:{'content-type':'application/json','x-jarvis-token':token},body:JSON.stringify({text})})
     const d=await r.json()
     clearInterval(pollT);pend=null;hideApprove()
+    if(d.stopped){log('err','Stopped.');busy=false;return armSleep()}
     if(!d.reply){log('err',d.error||'No reply');busy=false;return armSleep()}
     log('ai',d.reply)
-    if(!touch&&rec)try{rec.stop()}catch{}   // don't hear ourselves
     await speak(d.reply)
   }catch(e){log('err',e.message)}
   clearInterval(pollT);busy=false
@@ -111,6 +134,8 @@ function start(){
   rec.onstart=()=>{if(state!=='speaking'&&state!=='thinking')set(touch||awake?'listening':'standby')}
   rec.onresult=e=>{
     const text=e.results[e.results.length-1][0].transcript.trim();if(!text)return
+    if((state==='speaking'||state==='thinking')&&STOPRE.test(text)){stopAll();return}
+    if(state==='speaking')return                     // ignore our own voice while talking
     if(Date.now()-lastSpeakEnd<700)return           // ignore our own voice tail
     if(pend){spokenAnswer(text);return}              // while waiting for approval, only yes/no counts
     if(busy)return
@@ -188,5 +213,6 @@ function draw(t){
   g.fillStyle=col(state==='offline'?.1:.35+.2*Math.sin(ts*4));g.beginPath();g.arc(cx,cy,R*.28*scale,0,7);g.fill()
   requestAnimationFrame(draw)
 }
+cv.onclick=stopAll          // tap the hologram to stop
 set('offline');requestAnimationFrame(draw)
 </script></body></html>

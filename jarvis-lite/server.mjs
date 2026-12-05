@@ -92,7 +92,7 @@ function startSession() {
   const prompt = (async function* () {
     for (;;) { while (inbox.length) yield inbox.shift(); await new Promise((r) => (wake = r)); wake = null }
   })()
-  const s = { inbox, push: (text) => { inbox.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null }); wake?.() }, turn: null, dead: false }
+  const s = { q: null, inbox, push: (text) => { inbox.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null }); wake?.() }, turn: null, dead: false }
   const q = query({
     prompt,
     options: {
@@ -106,11 +106,12 @@ function startSession() {
       hooks: { PreToolUse: [{ hooks: [preToolUse] }] },
     },
   })
+  s.q = q
   ;(async () => {
     try {
       for await (const m of q) {
         if (m.type === 'assistant' && s.turn) for (const b of m.message.content) if (b.type === 'text') s.turn.text.push(b.text)
-        if (m.type === 'result' && s.turn) { const t = s.turn; s.turn = null; t.done(m.is_error ? new Error(String(m.result ?? 'Claude error').slice(0, 200)) : null, t.text.join(' ').trim()) }
+        if (m.type === 'result' && s.turn) { const t = s.turn; s.turn = null; t.done(t.stopped ? null : m.is_error ? new Error(String(m.result ?? 'Claude error').slice(0, 200)) : null, t.stopped ? '__STOPPED__' : t.text.join(' ').trim()) }
       }
     } catch (e) { if (s.turn) { const t = s.turn; s.turn = null; t.done(e) } }
     s.dead = true
@@ -121,7 +122,7 @@ function think(text) {
   if (!session || session.dead) session = startSession()
   if (session.turn) return Promise.reject(Object.assign(new Error('Still working on the last request'), { code: 409 }))
   return new Promise((resolve, reject) => {
-    session.turn = { text: [], tainted: false, done: (err, out) => (err ? reject(err) : resolve(out || 'Done.')) }
+    session.turn = { text: [], tainted: false, stopped: false, done: (err, out) => (err ? reject(err) : resolve(out || 'Done.')) }
     session.push(text)
   })
 }
@@ -153,12 +154,18 @@ http.createServer(async (req, res) => {
       if (!p) return send(res, 404, '{"error":"nothing to approve"}')
       p.resolve(yes === true); return send(res, 200, '{"ok":true}')
     }
+    if (req.method === 'POST' && req.url === '/stop') {
+      for (const p of pending.values()) p.resolve(false)           // decline anything waiting for a yes
+      if (session?.turn) { session.turn.stopped = true; audit('Leo stopped Jarvis'); await session.q?.interrupt?.() }
+      return send(res, 200, '{"ok":true}')
+    }
     if (req.method === 'POST' && req.url === '/ask') {
       const { text } = await readBody(req)
       if (typeof text !== 'string' || !text.trim()) return send(res, 400, '{"error":"empty"}')
       audit(`Leo: ${text.slice(0, 500)}`)
       const reply = await think(text.slice(0, 2000))
       audit(`Jarvis: ${reply.slice(0, 500)}`)
+      if (reply === '__STOPPED__') return send(res, 200, JSON.stringify({ stopped: true }))
       return send(res, 200, JSON.stringify({ reply }))
     }
   } catch (e) { return send(res, e.code === 409 ? 409 : 500, JSON.stringify({ error: e.message })) }
