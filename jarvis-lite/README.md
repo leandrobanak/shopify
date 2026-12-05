@@ -1,0 +1,26 @@
+# JARVIS-lite
+
+A small, read-only voice assistant. Say "Jarvis, ..." and it answers aloud. Zero npm dependencies.
+
+## Run (on your own computer, Node 20+, Chrome or Edge)
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...   # your key; stays on your machine
+cd jarvis-lite && npm start
+# open http://localhost:8787, click INITIALISE, allow the mic, say "Jarvis, what time is it?"
+```
+
+## How it works
+- Ears and voice: the browser's built-in speech recognition and speech synthesis. Wake word = the word "jarvis" in the transcript. Chrome's speech recognition sends audio to Google's servers.
+- Brain: `server.mjs` calls the Claude API with tools. Conversation memory is in RAM only.
+- Face: canvas HUD that reacts to listening, thinking and speaking.
+
+## Safety
+- Tools: `get_time`, `list_files`, `read_file`. No shell, no writes, no network from tools.
+- Files confined to `~/jarvis-workspace` (override with `JARVIS_WORKSPACE`), symlink escapes blocked.
+- Server binds to 127.0.0.1, checks Host and Origin (blocks other websites and DNS rebinding).
+- Treat the workspace as data the model reads: don't put untrusted documents with instructions in it.
+
+## Not included (on purpose)
+Shell, file writes, browser control, camera, gestures, third-party wake-word or voice services. Add them one at a time, behind a flag, if you want them.
+
+`npm test` runs the sandbox tests.

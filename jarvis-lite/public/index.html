@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JARVIS</title>
+<style>
+html,body{margin:0;height:100%;background:#020b14;color:#7df9ff;font-family:ui-monospace,Menlo,Consolas,monospace;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+#ui{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:24px 16px;gap:10px;text-align:center;pointer-events:none}
+#status{letter-spacing:.3em;font-size:13px;opacity:.8}
+#said,#reply{max-width:760px;font-size:16px;line-height:1.4;min-height:1.4em}
+#said{opacity:.6}#reply{color:#fff}
+button{pointer-events:auto;background:transparent;border:1px solid #7df9ff;color:#7df9ff;padding:12px 28px;font:inherit;letter-spacing:.2em;cursor:pointer;border-radius:4px}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="ui"><div id="reply"></div><div id="said"></div><div id="status">OFFLINE</div><button id="go">INITIALISE</button></div>
+<script>
+const $=id=>document.getElementById(id)
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition
+const sid=crypto.randomUUID()
+let state='offline',awake=false,sleepTimer=null,rec=null,level=0
+const set=s=>{state=s;$('status').textContent=s.toUpperCase()}
+
+function speak(t){
+  return new Promise(r=>{
+    speechSynthesis.cancel()
+    const u=new SpeechSynthesisUtterance(t);u.rate=1.05
+    u.onend=u.onerror=r;set('speaking');speechSynthesis.speak(u)
+  })
+}
+async function ask(text){
+  set('thinking');$('reply').textContent=''
+  try{
+    const r=await fetch('/ask',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({sid,text})})
+    const d=await r.json()
+    const out=d.reply||('Error: '+d.error)
+    $('reply').textContent=out
+    rec.stop() // do not hear ourselves
+    await speak(out)
+  }catch(e){$('reply').textContent='Error: '+e.message}
+  armSleep()
+}
+function armSleep(){clearTimeout(sleepTimer);set('awake');sleepTimer=setTimeout(()=>{awake=false;set('listening for "jarvis"')},12000)}
+
+function start(){
+  if(!SR){$('status').textContent='USE CHROME OR EDGE';return}
+  rec=new SR();rec.continuous=true;rec.interimResults=false;rec.lang='en-US'
+  rec.onresult=e=>{
+    const text=e.results[e.results.length-1][0].transcript.trim()
+    if(!text)return
+    $('said').textContent=text
+    const m=text.match(/\bjarvis\b[,.!?\s]*(.*)$/i)
+    if(!awake&&!m)return // ignore everything until the wake word
+    awake=true
+    const q=(m?m[1]:text).trim()
+    if(q)ask(q);else armSleep()
+  }
+  rec.onend=()=>{if(state!=='offline'&&state!=='speaking'&&state!=='thinking')try{rec.start()}catch{}; if(state==='speaking'||state==='thinking')setTimeout(()=>{try{rec.start()}catch{}},800)}
+  rec.onerror=e=>{if(e.error==='not-allowed'){set('offline');$('status').textContent='MIC BLOCKED'}}
+  rec.start();set('listening for "jarvis"');$('go').style.display='none'
+  speak('Online.')
+}
+$('go').onclick=start
+
+// HUD
+const cv=$('c'),g=cv.getContext('2d')
+function draw(t){
+  const w=cv.width=innerWidth*devicePixelRatio,h=cv.height=innerHeight*devicePixelRatio
+  const cx=w/2,cy=h*.4,R=Math.min(w,h)*.22
+  const speed={offline:.1,speaking:1.6,thinking:3}[state]??.5
+  const pulse=state==='speaking'?1+.06*Math.sin(t/90):state==='thinking'?1+.03*Math.sin(t/60):1
+  g.clearRect(0,0,w,h);g.lineWidth=2*devicePixelRatio
+  for(let i=0;i<4;i++){
+    const r=R*(.45+i*.28)*pulse,a=t/1000*speed*(i%2?-1:1)+i
+    g.strokeStyle=`rgba(125,249,255,${.85-i*.17})`
+    g.setLineDash([r*.5,r*.15,r*.1,r*.2]);g.lineDashOffset=-a*r
+    g.beginPath();g.arc(cx,cy,r,0,7);g.stroke()
+  }
+  g.setLineDash([]);g.fillStyle='rgba(125,249,255,.15)'
+  g.beginPath();g.arc(cx,cy,R*.3*pulse,0,7);g.fill()
+  requestAnimationFrame(draw)
+}
+requestAnimationFrame(draw)
+</script></body></html>
