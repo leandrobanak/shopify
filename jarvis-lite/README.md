@@ -12,7 +12,7 @@ cd jarvis-lite && npm start          # no API key needed
 ## How it works
 - Ears and voice: the browser's built-in speech recognition and speech synthesis. Wake word = the word "jarvis" in the transcript. Chrome's speech recognition sends audio to Google's servers.
 - Brain: `server.mjs` runs the official `claude -p` CLI with your subscription login. No API key and no per-token billing; usage counts against your plan limits. Optional: `JARVIS_MODEL=haiku` for faster replies. Memory is in RAM only (`--no-session-persistence`).
-- Face: canvas HUD that reacts to listening, thinking and speaking.
+- Face: a fake hologram with a different colour and motion per state: STANDBY (blue, slow), LISTENING (green, ripples flow inward), THINKING (amber, orbiting dots), SPEAKING (purple, voice bars that pulse with each spoken word). A badge and hint always say what Jarvis is doing, and a conversation log lets you read everything. You can also type. No camera, no gestures.
 
 ## Safety
 - Tools offered: Read, Glob, Grep only. Bash, Write, Edit, web and MCP are disabled. Runs with the working folder `~/jarvis-workspace` (override with `JARVIS_WORKSPACE`); Claude Code's default permission mode denies reads outside it (verified for /etc/hostname).
