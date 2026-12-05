@@ -85,3 +85,13 @@ export function summarize(tool, input = {}) {
   if (/graphql_mutation/.test(tool)) return `Shopify change: ${clip(input.query ?? input.mutation ?? '')}`
   return `${tool.replace(/^mcp__/, '').replace('__', ': ')} ${clip(JSON.stringify(input))}`
 }
+
+// ---- "If Leo says do it, do it. If he did not say it, ask." ----
+// Inside a request Leo made, critical changes just happen. The one exception is a turn
+// that has already read OUTSIDE content (email, web pages): text there could be a hidden
+// instruction, so any critical change after that waits for Leo's yes. Hard "deny" rules stay.
+const OUTSIDE = /^(WebFetch|WebSearch)$|^mcp__[^_]*(gmail|slack|whatsapp|zalo|intercom|outlook|microsoft)/i
+export const readsOutsideContent = (tool) => OUTSIDE.test(tool)
+export function effective(verdict, tainted) {
+  return verdict === 'ask' && !tainted ? 'allow' : verdict
+}

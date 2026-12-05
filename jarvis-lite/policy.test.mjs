@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { decide } from './policy.mjs'
+import { decide, effective, readsOutsideContent } from './policy.mjs'
 const home = '/data/ShareCircle'
 const v = (t, i) => decide(t, i, { home }).verdict
 test('reads and drafts just happen', () => {
@@ -45,4 +45,15 @@ test('safe shell reads allowed, chains and redirects ask', () => {
 })
 test('overrides win', () => {
   assert.equal(decide('mcp__Shopify__update-product', {}, { home, overrides: { allow: ['Shopify__update-product'] } }).verdict, 'allow')
+})
+
+test('requested critical changes just happen, unless outside content was read first', () => {
+  assert.equal(effective('ask', false), 'allow')
+  assert.equal(effective('ask', true), 'ask')
+  assert.equal(effective('deny', false), 'deny')
+  assert.equal(effective('deny', true), 'deny')
+  assert.equal(readsOutsideContent('WebFetch'), true)
+  assert.equal(readsOutsideContent('mcp__Gmail__get_thread'), true)
+  assert.equal(readsOutsideContent('mcp__Shopify__get-order'), false)
+  assert.equal(readsOutsideContent('Read'), false)
 })

@@ -1,42 +1,37 @@
 # JARVIS-lite
 
-A small, read-only voice assistant. Say "Jarvis, ..." and it answers aloud. Zero npm dependencies.
+Voice operations assistant for Share Circle. Say "Jarvis, ..." (desktop) or tap TALK (phone) and he answers aloud.
+Runs on your Claude subscription login. No API key, no per-token billing.
 
-## Run (on your own computer, Node 20+, Chrome or Edge)
+## How he behaves
+- Works from your **company folder** (Google Drive `ShareCircle`), so he loads its `CLAUDE.md`, `AGENTS.md`, skills and `12_Store` rules, plus your Claude Code connectors (Shopify, Google, ...).
+- **If you tell him to do it, he does it, no asking.** If you did not tell him, he asks in words first.
+- One safety exception: after he has read outside content in a request (an email, a web page), a critical change waits for a spoken or tapped YES, so hidden instructions in that content cannot trigger actions.
+- **Never, in code** (your own CLAUDE.md rules): send messages (drafts are fine), move money, delete (he archives instead), open secrets/tokens, run `sc-monthly-supplier-debt`, touch anything outside the company folder. To change a rule, edit `jarvis-policy.json` in the company folder, e.g. `{"allow":["Gmail__send_message"]}` (regexes matched against `Server__tool`; keys: allow, ask, deny).
+- Before editing an existing file he saves a copy in `output/jarvis-backups/`.
+- **Memory:** `output/JARVIS-MEMORY.md` (loaded at every start; he adds to it when you tell him something worth remembering). **Audit log:** `output/YYYY-MM-DD-jarvis-log.md` records what you said, what he did, what was refused.
+
+## Run it on your Mac
 ```bash
-npm install -g @anthropic-ai/claude-code && claude   # once: log in with your Claude subscription
-cd jarvis-lite && npm start          # no API key needed
-# open http://localhost:8787, click INITIALISE, allow the mic, say "Jarvis, what time is it?"
+npm install -g @anthropic-ai/claude-code && claude          # once: log in with your subscription
+git clone https://github.com/leandrobanak/shopify.git && cd shopify/jarvis-lite
+npm install --ignore-scripts
+find ~/Library/CloudStorage -maxdepth 3 -name ShareCircle    # prints your Drive for Desktop path
+JARVIS_HOME="<that path>" npm start                          # open http://localhost:8787, INITIALISE
 ```
+Optional: `JARVIS_MODEL=haiku` for faster replies.
 
-## How it works
-- Ears and voice: the browser's built-in speech recognition and speech synthesis. Wake word = the word "jarvis" in the transcript. Chrome's speech recognition sends audio to Google's servers.
-- Brain: `server.mjs` runs the official `claude -p` CLI with your subscription login. No API key and no per-token billing; usage counts against your plan limits. Optional: `JARVIS_MODEL=haiku` for faster replies. Memory is in RAM only (`--no-session-persistence`).
-- Face: a fake hologram with a different colour and motion per state: STANDBY (blue, slow), LISTENING (green, ripples flow inward), THINKING (amber, orbiting dots), SPEAKING (purple, voice bars that pulse with each spoken word). A badge and hint always say what Jarvis is doing, and a conversation log lets you read everything. You can also type. No camera, no gestures.
+## From your phone / other devices (private, free, via Tailscale)
+```bash
+export JARVIS_TOKEN=$(openssl rand -hex 16)
+export JARVIS_ALLOWED_HOSTS=<your-mac>.<tailnet>.ts.net
+JARVIS_HOME="<path>" npm start &   tailscale serve --bg 8787
+# phone (Tailscale on): open https://<your-mac>.<tailnet>.ts.net/?t=<JARVIS_TOKEN> once
+```
+Desktop Chrome/Edge: "Jarvis" wake word. Phones: tap TALK (browsers can't keep the mic open). iPhone: use Safari itself, not Add to Home Screen. The Mac must stay awake.
 
-## Safety
-- Tools offered: Read, Glob, Grep only. Bash, Write, Edit, web and MCP are disabled. Runs with the working folder `~/jarvis-workspace` (override with `JARVIS_WORKSPACE`); Claude Code's default permission mode denies reads outside it (verified for /etc/hostname).
-- Server binds to 127.0.0.1, checks Host and Origin (blocks other websites and DNS rebinding).
-- Treat the workspace as data the model reads: don't put untrusted documents with instructions in it.
+## The screen
+Status badge + hologram per state: STANDBY (blue), LISTENING (green), THINKING (amber), SPEAKING (purple), CONFIRM? (red, YES/NO card). Conversation log and a text box. No camera, no gestures.
 
-## Not included (on purpose)
-Shell, file writes, browser control, camera, gestures, third-party wake-word or voice services. Add them one at a time, behind a flag, if you want them.
-
-`npm test` checks the origin guard and error handling.
-
-## Use it from your phone, other computers, anywhere (still free, still your subscription)
-Your Claude login lives in the `claude` command on one computer, so run Jarvis there (a Mac that stays awake, or any always-on machine you own) and reach it privately from your other devices with Tailscale (free for personal use). Nothing is opened to the public internet; the server still listens on 127.0.0.1 only.
-
-1. Install Tailscale on that computer and on your phone/laptop, signed in to the same account.
-2. On the computer: 
-   ```bash
-   export JARVIS_TOKEN=$(openssl rand -hex 16)      # keep this secret
-   export JARVIS_ALLOWED_HOSTS=<your-machine>.<tailnet>.ts.net
-   npm start &
-   tailscale serve --bg 8787                         # private HTTPS inside your tailnet
-   ```
-3. On your phone (Tailscale on): open `https://<your-machine>.<tailnet>.ts.net/?t=<JARVIS_TOKEN>` once. The token is remembered and removed from the address bar. Use the same link on any device.
-
-Phones use **tap to talk** (iOS and Android browsers can't keep the mic open for a wake word). Desktop Chrome/Edge keeps the "Jarvis" wake word. On iPhone use Safari itself, not "Add to Home Screen" (home-screen apps can't use speech recognition). HTTPS is required for the mic, which `tailscale serve` provides.
-
-Don't want to run anything? The Claude mobile and desktop apps already work on every device with your account, including voice. Jarvis-lite adds the wake word, the HUD and your own tool limits.
+## Tests
+`npm test` (policy rules, access control).
