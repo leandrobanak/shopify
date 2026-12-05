@@ -57,3 +57,10 @@ test('requested critical changes just happen, unless outside content was read fi
   assert.equal(readsOutsideContent('mcp__Shopify__get-order'), false)
   assert.equal(readsOutsideContent('Read'), false)
 })
+
+test('contacts, bank, tokens and fulfilment are off limits', () => {
+  assert.equal(v('Read', { file_path: '/data/ShareCircle/07. Contacts Database/list.csv' }), 'deny')
+  assert.equal(v('Read', { file_path: '/data/ShareCircle/08. Bank/statement.pdf' }), 'deny')
+  assert.equal(v('Bash', { command: 'ls "07. Contacts Database"' }), 'deny')
+  assert.equal(v('mcp__Shopify__graphql_mutation', { query: 'mutation { fulfillmentCreate(fulfillment:{}) { fulfillment { id } } }' }), 'deny')
+})

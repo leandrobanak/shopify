@@ -5,6 +5,8 @@
 import { resolve, sep } from 'node:path'
 
 const SECRET = /(\.env\b|\.pem\b|\.key\b|id_rsa|credential|secret|\btoken\b|\.ssh|\.aws|\.netrc|api[_-]?key)/i
+// Folders the company rules put off limits: contacts (review paused), bank, tokens.
+const PRIVATE = /(07\. Contacts Database|08\. Bank|10\. Token)/i
 // Critical = needs a yes: skills, rules, approvals file, price masters, the brain itself.
 const PROTECTED = /(\.agents\/skills|\.claude\/skills|\/10_Control\/|CURRENT\.json|\/Masters\/|(^|\/)(CLAUDE|AGENTS)\.md$|Master Instructions)/i
 const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'ToolSearch', 'TodoWrite', 'Agent', 'Task', 'TaskOutput'])
@@ -24,7 +26,7 @@ export function inside(home, p) {
 }
 
 function shellVerdict(cmd) {
-  if (SECRET.test(cmd)) return ['deny', 'That touches secrets, which I never open.']
+  if (SECRET.test(cmd) || PRIVATE.test(cmd)) return ['deny', 'That touches secrets, which I never open.']
   if (SHELL_NEVER.test(cmd)) return ['deny', 'Deleting, mail and remote shells are off limits. Archive instead of deleting.']
   if (/^\s*python3?\s+[^;&|><`$()]*build-index\.py\s*$/.test(cmd)) return ['allow', 'index rebuild']
   if (/[;&><`$()\n]/.test(cmd) || /-(delete|exec|execdir|ok)\b/.test(cmd)) return ['ask', 'shell command']
@@ -35,6 +37,7 @@ function shellVerdict(cmd) {
 function graphqlVerdict(q = '') {
   const names = [...q.matchAll(/\b([a-z]\w*)\s*\(/g)].map((m) => m[1])
   if (names.some((n) => /delete|refund|payment|transaction|markAsPaid|capture/i.test(n))) return ['deny', 'Deleting and money movements are blocked.']
+  if (names.some((n) => /fulfil/i.test(n))) return ['deny', 'Fulfilled and Delivered are your taps in the Hoa Don Tracker.']
   if (names.length && names.every((n) => /Create$/.test(n) && !/discount|priceList|giftCard/i.test(n))) return ['allow', 'create-only Shopify mutation']
   return ['ask', 'Shopify change']
 }
@@ -46,7 +49,7 @@ export function decide(tool, input = {}, { home, overrides = {} } = {}) {
   }
   const p = pathOf(input)
   if (p != null) {
-    if (SECRET.test(String(p))) return { verdict: 'deny', reason: 'That is a secrets file or folder, which I never open.' }
+    if (SECRET.test(String(p)) || PRIVATE.test(String(p))) return { verdict: 'deny', reason: 'That is a secrets file or folder, which I never open.' }
     if (!inside(home, p)) return { verdict: 'deny', reason: 'That is outside the company folder.' }
   }
   if (tool === 'Bash') {
